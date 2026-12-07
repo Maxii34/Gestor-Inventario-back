@@ -52,6 +52,7 @@ const construirDetalles = async (detalles: DetalleInput[], comercioId: number) =
       cantidad: item.cantidad,
       precioUnitario,
       subtotal,
+      costoUnitario: producto.precioCompra,
       producto: { connect: { id: item.productoId } },
       comercio: { connect: { id: comercioId } },
     });

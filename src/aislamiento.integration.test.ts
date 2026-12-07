@@ -1425,6 +1425,38 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)("integración HTTP: aislamiento entre comerc
   });
 
   // ------------------------------------------------------------------ 13
+  describe("costo congelado en el detalle de venta", () => {
+    it("guarda el costo del producto y no cambia si luego se actualiza el producto", async () => {
+      const productoId = await crear("/productos", A.token, {
+        nombre: `Producto costo congelado ${sufijo}`,
+        precioCompra: 100,
+        precioVenta: 200,
+        stock: 5,
+        categoriaId: A.categoriaId,
+      });
+
+      const ventaId = await crear(
+        "/ventas",
+        A.token,
+        { metodoPago: "EFECTIVO", detalles: [{ productoId, cantidad: 1 }] },
+        "ventaId"
+      );
+
+      const original = await llamar("get", `/ventas/${ventaId}`, A.token);
+      expect(original.status).toBe(200);
+      expect(original.body.data.detalles[0].costoUnitario).toBe("100");
+
+      const actualizacion = await llamar("put", `/productos/${productoId}`, A.token, {
+        precioCompra: 150,
+      });
+      expect(actualizacion.status).toBe(200);
+
+      const despues = await llamar("get", `/ventas/${ventaId}`, A.token);
+      expect(despues.body.data.detalles[0].costoUnitario).toBe("100");
+    });
+  });
+
+  // ------------------------------------------------------------------ 14
   describe("invariante final", () => {
     it("tras todos los ataques, los recursos originales de A siguen iguales", async () => {
       const ahora = await leerEstadoA();
