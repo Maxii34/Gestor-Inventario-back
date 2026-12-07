@@ -70,6 +70,32 @@ export function primerDiaDelMesArgentina(ahora: Date = new Date()): string {
   return `${hoyArgentina(ahora).slice(0, 7)}-01`;
 }
 
+const formatearISO = (fecha: Date): string => {
+  const anio = fecha.getUTCFullYear();
+  const mes = String(fecha.getUTCMonth() + 1).padStart(2, "0");
+  const dia = String(fecha.getUTCDate()).padStart(2, "0");
+  return `${anio}-${mes}-${dia}`;
+};
+
+// Suma (o resta) días de calendario a una fecha "AAAA-MM-DD".
+export function sumarDias(fecha: string, dias: number): string {
+  const [anio, mes, dia] = fecha.split("-").map(Number);
+  return formatearISO(new Date(Date.UTC(anio, mes - 1, dia + dias)));
+}
+
+// Suma (o resta) meses a una fecha "AAAA-MM-DD". Si el día no existe en el mes
+// destino se ajusta al último día de ese mes (ej: 31/03 - 1 mes = 28/02).
+export function sumarMeses(fecha: string, meses: number): string {
+  const [anio, mes, dia] = fecha.split("-").map(Number);
+  const destino = new Date(Date.UTC(anio, mes - 1 + meses, 1));
+  const anioDestino = destino.getUTCFullYear();
+  const mesDestino = destino.getUTCMonth();
+  const ultimoDia = new Date(Date.UTC(anioDestino, mesDestino + 1, 0)).getUTCDate();
+  const diaDestino = Math.min(dia, ultimoDia);
+
+  return formatearISO(new Date(Date.UTC(anioDestino, mesDestino, diaDestino)));
+}
+
 // Cantidad de días de calendario entre dos fechas "AAAA-MM-DD".
 export function diferenciaEnDias(desde: string, hasta: string): number {
   const [anioDesde, mesDesde, diaDesde] = desde.split("-").map(Number);
