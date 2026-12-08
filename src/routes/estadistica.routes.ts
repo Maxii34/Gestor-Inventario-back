@@ -44,5 +44,10 @@ router.get(
   estadisticaController.getInventario
 );
 router.get("/vendedores", verificarToken, esAdmin, estadisticaController.getVendedores);
+router.get(
+  "/mis-ventas",
+  verificarToken,
+  estadisticaController.getMisVentas
+);
 
 export default router;

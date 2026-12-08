@@ -44,8 +44,16 @@ interface AcumuladoVendedor {
   vendedor: VendedorResumen | null;
   cantidadVentas: number;
   totalVendido: number;
+  unidadesVendidas: number;
+  ganancia: number;
   anuladas: { cantidad: number; total: number };
   ultimaVenta: Date | null;
+}
+
+interface FilaVendedorDetalle {
+  vendedorId: number | null;
+  unidadesVendidas: unknown;
+  ganancia: unknown;
 }
 
 const redondear2 = (valor: number) =>
@@ -656,10 +664,70 @@ const consultarInventario = async (comercioId: number) => {
   };
 };
 
+interface FilaMisVentas {
+  cantidadVentas: unknown;
+  totalVendido: unknown;
+  unidadesVendidas: unknown;
+  ultimaVenta: unknown;
+}
+
+const consultarMisVentas = async (
+  comercioId: number,
+  usuarioId: number,
+  desde: Date,
+  hasta: Date
+) => {
+  const [fila] = await prisma.$queryRaw<FilaMisVentas[]>(Prisma.sql`
+    SELECT
+      COUNT(v."id") AS "cantidadVentas",
+      COALESCE(SUM(v."total"), 0) AS "totalVendido",
+      COALESCE(SUM(d."unidades"), 0) AS "unidadesVendidas",
+      MAX(v."fecha") AS "ultimaVenta"
+    FROM "Venta" v
+    LEFT JOIN (
+      SELECT "ventaId", SUM("cantidad") AS unidades
+      FROM "DetalleVenta"
+      WHERE "comercioId" = ${comercioId}
+      GROUP BY "ventaId"
+    ) d ON d."ventaId" = v."id"
+    WHERE ${rangoSql(comercioId, desde, hasta)}
+      AND v."vendedorId" = ${usuarioId}
+  `);
+
+  const cantidadVentas = aNumero(fila?.cantidadVentas);
+  const totalVendido = aNumero(fila?.totalVendido);
+
+  return {
+    cantidadVentas,
+    totalVendido: redondear2(totalVendido),
+    ticketPromedio:
+      cantidadVentas > 0 ? redondear2(totalVendido / cantidadVentas) : 0,
+    unidadesVendidas: aNumero(fila?.unidadesVendidas),
+    ultimaVenta: aISO(fila?.ultimaVenta),
+  };
+};
+
+const detallePorVendedorSql = (comercioId: number, desde: Date, hasta: Date) =>
+  Prisma.sql`
+    SELECT
+      v."vendedorId" AS "vendedorId",
+      SUM(d."cantidad") AS "unidadesVendidas",
+      SUM(CASE WHEN d."costoUnitario" IS NOT NULL
+               THEN d."subtotal" - d."costoUnitario" * d."cantidad"
+               ELSE 0 END) AS ganancia
+    FROM "DetalleVenta" d
+    JOIN "Venta" v
+      ON v."id" = d."ventaId" AND v."comercioId" = d."comercioId"
+    WHERE ${rangoSql(comercioId, desde, hasta)}
+    GROUP BY v."vendedorId"
+  `;
+
 const filaVacia = (vendedor: VendedorResumen | null): AcumuladoVendedor => ({
   vendedor,
   cantidadVentas: 0,
   totalVendido: 0,
+  unidadesVendidas: 0,
+  ganancia: 0,
   anuladas: { cantidad: 0, total: 0 },
   ultimaVenta: null,
 });
@@ -804,7 +872,7 @@ export const estadisticaService = {
     const desdeFinal = desde ?? primerDiaDelMesArgentina();
     const hastaFinal = hasta ?? hoyArgentina();
 
-    const [grupos, usuarios] = await Promise.all([
+    const [grupos, usuarios, detalles] = await Promise.all([
       prisma.venta.groupBy({
         by: ["vendedorId", "estado"],
         where: {
@@ -820,6 +888,13 @@ export const estadisticaService = {
         _max: { fecha: true },
       }),
       usuarioRepository.findResumenPorComercio(comercioId),
+      prisma.$queryRaw<FilaVendedorDetalle[]>(
+        detallePorVendedorSql(
+          comercioId,
+          inicioDeDiaArgentina(desdeFinal),
+          finDeDiaArgentina(hastaFinal)
+        )
+      ),
     ]);
 
     const acumulados = new Map<number | null, AcumuladoVendedor>();
@@ -855,11 +930,25 @@ export const estadisticaService = {
       }
     }
 
+    for (const detalle of detalles) {
+      let fila = acumulados.get(detalle.vendedorId);
+      if (!fila) {
+        if (detalle.vendedorId !== null) continue;
+        fila = filaVacia(null);
+        acumulados.set(null, fila);
+      }
+
+      fila.unidadesVendidas += aNumero(detalle.unidadesVendidas);
+      fila.ganancia += aNumero(detalle.ganancia);
+    }
+
     const filas = Array.from(acumulados.values())
       .map((fila) => ({
         vendedor: fila.vendedor,
         cantidadVentas: fila.cantidadVentas,
         totalVendido: redondear2(fila.totalVendido),
+        unidadesVendidas: fila.unidadesVendidas,
+        ganancia: redondear2(fila.ganancia),
         ticketPromedio:
           fila.cantidadVentas > 0
             ? redondear2(fila.totalVendido / fila.cantidadVentas)
@@ -876,6 +965,8 @@ export const estadisticaService = {
       (acumulado, fila) => ({
         cantidadVentas: acumulado.cantidadVentas + fila.cantidadVentas,
         totalVendido: acumulado.totalVendido + fila.totalVendido,
+        unidadesVendidas: acumulado.unidadesVendidas + fila.unidadesVendidas,
+        ganancia: acumulado.ganancia + fila.ganancia,
         anuladas: {
           cantidad: acumulado.anuladas.cantidad + fila.anuladas.cantidad,
           total: acumulado.anuladas.total + fila.anuladas.total,
@@ -884,6 +975,8 @@ export const estadisticaService = {
       {
         cantidadVentas: 0,
         totalVendido: 0,
+        unidadesVendidas: 0,
+        ganancia: 0,
         anuladas: { cantidad: 0, total: 0 },
       }
     );
@@ -895,6 +988,8 @@ export const estadisticaService = {
       totales: {
         cantidadVentas: suma.cantidadVentas,
         totalVendido: redondear2(suma.totalVendido),
+        unidadesVendidas: suma.unidadesVendidas,
+        ganancia: redondear2(suma.ganancia),
         ticketPromedio:
           suma.cantidadVentas > 0
             ? redondear2(suma.totalVendido / suma.cantidadVentas)
@@ -924,4 +1019,16 @@ export const estadisticaService = {
     consultarSinMovimiento(comercioId, dias),
 
   getInventario: async (comercioId: number) => consultarInventario(comercioId),
+
+  getMisVentas: async (
+    comercioId: number,
+    usuarioId: number,
+    periodo: PeriodoResuelto
+  ) =>
+    consultarMisVentas(
+      comercioId,
+      usuarioId,
+      periodo.desde,
+      periodo.hasta
+    ),
 };

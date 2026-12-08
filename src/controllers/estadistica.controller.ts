@@ -178,4 +178,19 @@ export const estadisticaController = {
       data: resultado,
     });
   },
+
+  getMisVentas: async (req: Request, res: Response) => {
+    const auth = req as AuthRequest;
+    const periodo = parsearPeriodo(req.query);
+    const resultado = await estadisticaService.getMisVentas(
+      requireComercio(auth),
+      auth.usuario!.id,
+      periodo
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Mis ventas obtenidas correctamente",
+      data: resultado,
+    });
+  },
 };
