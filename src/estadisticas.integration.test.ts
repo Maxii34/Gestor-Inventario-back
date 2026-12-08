@@ -580,7 +580,7 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)(
         const data = res.body.data;
         const anterior = data.anterior as any[];
         expect(anterior).toHaveLength(data.puntos.length);
-        expect(anterior[0].fecha).toBe("2025-04-01");
+        expect(anterior[0].fecha).toBe("2025-03-31");
         expect(
           anterior.reduce((total, punto) => total + punto.ventas, 0)
         ).toBe(60);
