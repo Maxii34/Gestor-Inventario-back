@@ -585,6 +585,77 @@ const consultarSinMovimiento = async (
   });
 };
 
+interface FilaResumenInventario {
+  totalProductos: unknown;
+  normales: unknown;
+  bajos: unknown;
+  sinStock: unknown;
+  valorCosto: unknown;
+  valorVenta: unknown;
+}
+
+interface FilaMayorStock {
+  productoId: unknown;
+  nombre: string;
+  stock: unknown;
+  valorCosto: unknown;
+}
+
+const consultarInventario = async (comercioId: number) => {
+  const [resumen] = await prisma.$queryRaw<FilaResumenInventario[]>(Prisma.sql`
+    SELECT
+      COUNT(*) AS "totalProductos",
+      COUNT(*) FILTER (
+        WHERE p."stock" > 0 AND p."stock" > p."stockMinimo"
+      ) AS normales,
+      COUNT(*) FILTER (
+        WHERE p."stock" > 0 AND p."stock" <= p."stockMinimo"
+      ) AS bajos,
+      COUNT(*) FILTER (WHERE p."stock" <= 0) AS "sinStock",
+      COALESCE(SUM(CASE WHEN p."stock" > 0
+                        THEN p."stock" * p."precioCompra"
+                        ELSE 0 END), 0) AS "valorCosto",
+      COALESCE(SUM(CASE WHEN p."stock" > 0
+                        THEN p."stock" * p."precioVenta"
+                        ELSE 0 END), 0) AS "valorVenta"
+    FROM "Producto" p
+    WHERE p."comercioId" = ${comercioId} AND p."activo" = true
+  `);
+
+  const mayorStock = await prisma.$queryRaw<FilaMayorStock[]>(Prisma.sql`
+    SELECT
+      p."id" AS "productoId",
+      p."nombre" AS nombre,
+      p."stock" AS stock,
+      p."stock" * p."precioCompra" AS "valorCosto"
+    FROM "Producto" p
+    WHERE p."comercioId" = ${comercioId}
+      AND p."activo" = true
+      AND p."stock" > 0
+    ORDER BY "valorCosto" DESC
+    LIMIT 10
+  `);
+
+  const valorCosto = aNumero(resumen?.valorCosto);
+  const valorVenta = aNumero(resumen?.valorVenta);
+
+  return {
+    totalProductos: aNumero(resumen?.totalProductos),
+    normales: aNumero(resumen?.normales),
+    bajos: aNumero(resumen?.bajos),
+    sinStock: aNumero(resumen?.sinStock),
+    valorCosto: redondear2(valorCosto),
+    valorVenta: redondear2(valorVenta),
+    margenPotencial: redondear2(valorVenta - valorCosto),
+    mayorStock: mayorStock.map((fila) => ({
+      productoId: aNumero(fila.productoId),
+      nombre: fila.nombre,
+      stock: aNumero(fila.stock),
+      valorCosto: redondear2(aNumero(fila.valorCosto)),
+    })),
+  };
+};
+
 const filaVacia = (vendedor: VendedorResumen | null): AcumuladoVendedor => ({
   vendedor,
   cantidadVentas: 0,
@@ -851,4 +922,6 @@ export const estadisticaService = {
 
   getSinMovimiento: async (comercioId: number, dias: number) =>
     consultarSinMovimiento(comercioId, dias),
+
+  getInventario: async (comercioId: number) => consultarInventario(comercioId),
 };

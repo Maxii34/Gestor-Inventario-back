@@ -167,4 +167,15 @@ export const estadisticaController = {
       data: resultado,
     });
   },
+
+  getInventario: async (req: Request, res: Response) => {
+    const resultado = await estadisticaService.getInventario(
+      requireComercio(req as AuthRequest)
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Estad��sticas de inventario obtenidas correctamente",
+      data: resultado,
+    });
+  },
 };

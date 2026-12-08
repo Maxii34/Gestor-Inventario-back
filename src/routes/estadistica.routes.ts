@@ -37,6 +37,12 @@ router.get(
   esAdmin,
   estadisticaController.getSinMovimiento
 );
+router.get(
+  "/inventario",
+  verificarToken,
+  esAdmin,
+  estadisticaController.getInventario
+);
 router.get("/vendedores", verificarToken, esAdmin, estadisticaController.getVendedores);
 
 export default router;
