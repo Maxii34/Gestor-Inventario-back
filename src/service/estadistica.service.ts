@@ -271,6 +271,177 @@ const alinearSerie = (
   return alineada;
 };
 
+export const calcularPorcentaje = (parte: number, total: number): number =>
+  total > 0 ? redondear2((parte / total) * 100) : 0;
+
+interface FilaCategoria {
+  categoriaId: unknown;
+  nombre: string;
+  ventas: unknown;
+  unidades: unknown;
+  ganancia: unknown;
+}
+
+const consultarPorCategoria = async (
+  comercioId: number,
+  desde: Date,
+  hasta: Date
+) => {
+  const filas = await prisma.$queryRaw<FilaCategoria[]>(Prisma.sql`
+    SELECT
+      c."id" AS "categoriaId",
+      c."nombre" AS nombre,
+      COALESCE(SUM(d."subtotal"), 0) AS ventas,
+      COALESCE(SUM(d."cantidad"), 0) AS unidades,
+      COALESCE(SUM(
+        CASE WHEN d."costoUnitario" IS NOT NULL
+             THEN d."subtotal" - d."costoUnitario" * d."cantidad"
+             ELSE 0 END
+      ), 0) AS ganancia
+    FROM "Venta" v
+    JOIN "DetalleVenta" d
+      ON d."ventaId" = v."id" AND d."comercioId" = v."comercioId"
+    JOIN "Producto" p
+      ON p."id" = d."productoId" AND p."comercioId" = d."comercioId"
+    JOIN "Categoria" c
+      ON c."id" = p."categoriaId" AND c."comercioId" = p."comercioId"
+    WHERE ${rangoSql(comercioId, desde, hasta)}
+    GROUP BY c."id", c."nombre"
+    ORDER BY ventas DESC
+  `);
+
+  const total = filas.reduce(
+    (acumulado, fila) => acumulado + aNumero(fila.ventas),
+    0
+  );
+
+  return filas.slice(0, 20).map((fila) => {
+    const ventas = redondear2(aNumero(fila.ventas));
+    return {
+      categoriaId: aNumero(fila.categoriaId),
+      nombre: fila.nombre,
+      ventas,
+      unidades: aNumero(fila.unidades),
+      ganancia: redondear2(aNumero(fila.ganancia)),
+      porcentaje: calcularPorcentaje(ventas, redondear2(total)),
+    };
+  });
+};
+
+export interface FilaMetodoPago {
+  metodoPago: MetodoPago;
+  cantidadVentas: unknown;
+  ventas: unknown;
+}
+
+const METODOS_PAGO: MetodoPago[] = [
+  MetodoPago.EFECTIVO,
+  MetodoPago.TRANSFERENCIA,
+  MetodoPago.TARJETA,
+];
+
+export const completarMetodosPago = (filas: FilaMetodoPago[]) => {
+  const total = filas.reduce(
+    (acumulado, fila) => acumulado + aNumero(fila.ventas),
+    0
+  );
+  const porMetodo = new Map(filas.map((fila) => [fila.metodoPago, fila]));
+
+  return METODOS_PAGO.map((metodoPago) => {
+    const fila = porMetodo.get(metodoPago);
+    const ventas = redondear2(aNumero(fila?.ventas));
+    return {
+      metodoPago,
+      cantidadVentas: aNumero(fila?.cantidadVentas),
+      ventas,
+      porcentaje: calcularPorcentaje(ventas, redondear2(total)),
+    };
+  });
+};
+
+const consultarPorMetodoPago = async (
+  comercioId: number,
+  desde: Date,
+  hasta: Date
+) => {
+  const filas = await prisma.$queryRaw<FilaMetodoPago[]>(Prisma.sql`
+    SELECT
+      v."metodoPago" AS "metodoPago",
+      COUNT(v."id") AS "cantidadVentas",
+      COALESCE(SUM(v."total"), 0) AS ventas
+    FROM "Venta" v
+    WHERE ${rangoSql(comercioId, desde, hasta)}
+    GROUP BY v."metodoPago"
+  `);
+
+  return completarMetodosPago(filas);
+};
+
+export interface FilaActividad {
+  valor: unknown;
+  cantidadVentas: unknown;
+  ventas: unknown;
+}
+
+const NOMBRES_DIA = [
+  "Lunes",
+  "Martes",
+  "Miércoles",
+  "Jueves",
+  "Viernes",
+  "Sábado",
+  "Domingo",
+];
+
+export const completarPorDiaSemana = (filas: FilaActividad[]) => {
+  const porDia = new Map(filas.map((fila) => [aNumero(fila.valor), fila]));
+
+  return NOMBRES_DIA.map((nombre, indice) => {
+    const fila = porDia.get(indice + 1);
+    return {
+      dia: indice + 1,
+      nombre,
+      cantidadVentas: aNumero(fila?.cantidadVentas),
+      ventas: redondear2(aNumero(fila?.ventas)),
+    };
+  });
+};
+
+export const completarPorHora = (filas: FilaActividad[]) => {
+  const porHora = new Map(filas.map((fila) => [aNumero(fila.valor), fila]));
+
+  return Array.from({ length: 24 }, (_, hora) => {
+    const fila = porHora.get(hora);
+    return {
+      hora,
+      cantidadVentas: aNumero(fila?.cantidadVentas),
+      ventas: redondear2(aNumero(fila?.ventas)),
+    };
+  });
+};
+
+const consultarActividad = async (
+  comercioId: number,
+  desde: Date,
+  hasta: Date,
+  agrupacion: "dow" | "hour"
+) => {
+  const unidad = agrupacion === "dow" ? "isodow" : "hour";
+
+  return prisma.$queryRaw<FilaActividad[]>(Prisma.sql`
+    SELECT
+      date_part(
+        ${unidad}::text,
+        (v."fecha" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Argentina/Buenos_Aires'
+      )::int AS valor,
+      COUNT(v."id") AS "cantidadVentas",
+      COALESCE(SUM(v."total"), 0) AS ventas
+    FROM "Venta" v
+    WHERE ${rangoSql(comercioId, desde, hasta)}
+    GROUP BY 1
+  `);
+};
+
 const filaVacia = (vendedor: VendedorResumen | null): AcumuladoVendedor => ({
   vendedor,
   cantidadVentas: 0,
@@ -392,6 +563,24 @@ export const estadisticaService = {
     }
 
     return resultado;
+  },
+
+  getPorCategoria: async (comercioId: number, periodo: PeriodoResuelto) =>
+    consultarPorCategoria(comercioId, periodo.desde, periodo.hasta),
+
+  getPorMetodoPago: async (comercioId: number, periodo: PeriodoResuelto) =>
+    consultarPorMetodoPago(comercioId, periodo.desde, periodo.hasta),
+
+  getActividad: async (comercioId: number, periodo: PeriodoResuelto) => {
+    const [dias, horas] = await Promise.all([
+      consultarActividad(comercioId, periodo.desde, periodo.hasta, "dow"),
+      consultarActividad(comercioId, periodo.desde, periodo.hasta, "hour"),
+    ]);
+
+    return {
+      porDiaSemana: completarPorDiaSemana(dias),
+      porHora: completarPorHora(horas),
+    };
   },
 
   getVendedores: async (

@@ -7,6 +7,24 @@ const router = Router();
 router.get("/recaudacion", verificarToken, estadisticaController.getRecaudacion);
 router.get("/resumen", verificarToken, esAdmin, estadisticaController.getResumen);
 router.get("/serie", verificarToken, esAdmin, estadisticaController.getSerie);
+router.get(
+  "/por-categoria",
+  verificarToken,
+  esAdmin,
+  estadisticaController.getPorCategoria
+);
+router.get(
+  "/por-metodo-pago",
+  verificarToken,
+  esAdmin,
+  estadisticaController.getPorMetodoPago
+);
+router.get(
+  "/actividad",
+  verificarToken,
+  esAdmin,
+  estadisticaController.getActividad
+);
 router.get("/vendedores", verificarToken, esAdmin, estadisticaController.getVendedores);
 
 export default router;

@@ -68,6 +68,45 @@ export const estadisticaController = {
     });
   },
 
+  getPorCategoria: async (req: Request, res: Response) => {
+    const periodo = parsearPeriodo(req.query);
+    const resultado = await estadisticaService.getPorCategoria(
+      requireComercio(req as AuthRequest),
+      periodo
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Estadísticas por categoría obtenidas correctamente",
+      data: resultado,
+    });
+  },
+
+  getPorMetodoPago: async (req: Request, res: Response) => {
+    const periodo = parsearPeriodo(req.query);
+    const resultado = await estadisticaService.getPorMetodoPago(
+      requireComercio(req as AuthRequest),
+      periodo
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Estadísticas por método de pago obtenidas correctamente",
+      data: resultado,
+    });
+  },
+
+  getActividad: async (req: Request, res: Response) => {
+    const periodo = parsearPeriodo(req.query);
+    const resultado = await estadisticaService.getActividad(
+      requireComercio(req as AuthRequest),
+      periodo
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Actividad de ventas obtenida correctamente",
+      data: resultado,
+    });
+  },
+
   getVendedores: async (req: Request, res: Response) => {
     const rango = rangoFechasQuerySchema.safeParse(req.query);
     if (!rango.success) {
