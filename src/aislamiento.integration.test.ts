@@ -339,6 +339,7 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)("integración HTTP: aislamiento entre comerc
       ["post", "/usuarios", { nombre: "x" }],
       ["put", "/usuarios/1", { nombre: "x" }],
       ["delete", "/usuarios/1"],
+      ["get", "/estadisticas/recaudacion"],
       ["put", "/ventas/1", {}],
       ["delete", "/ventas/1"],
       ["post", "/ventas/1/anular", { motivo: "x" }],
@@ -352,6 +353,67 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)("integración HTTP: aislamiento entre comerc
     it("el vendedor sí puede consultar productos y categorías (200)", async () => {
       expect((await llamar("get", "/productos", A.vendedorToken)).status).toBe(200);
       expect((await llamar("get", "/categorias", A.vendedorToken)).status).toBe(200);
+    });
+
+    it("el vendedor no recibe costos de productos anidados en respuestas", async () => {
+      const lista = await llamar("get", "/productos?limit=100", A.vendedorToken);
+      const producto = await llamar(
+        "get",
+        `/productos/${A.productoId}`,
+        A.vendedorToken
+      );
+      const categoria = await llamar(
+        "get",
+        `/categorias/${A.categoriaId}`,
+        A.vendedorToken
+      );
+      const movimiento = await llamar(
+        "get",
+        `/movimientos/${A.movimientoId}`,
+        A.vendedorToken
+      );
+      const movimientos = await llamar(
+        "get",
+        "/movimientos?limit=100",
+        A.vendedorToken
+      );
+
+      expect(lista.status).toBe(200);
+      expect(producto.status).toBe(200);
+      expect(categoria.status).toBe(200);
+      expect(movimiento.status).toBe(200);
+      expect(movimientos.status).toBe(200);
+
+      const productoListado = (lista.body.data as any[]).find(
+        (item) => item.id === A.productoId
+      );
+      const productoEnCategoria = (categoria.body.data.productos as any[]).find(
+        (item) => item.id === A.productoId
+      );
+      const movimientoListado = (movimientos.body.data as any[]).find(
+        (item) => item.id === A.movimientoId
+      );
+      expect(movimientoListado).toBeDefined();
+      for (const resultado of [
+        productoListado,
+        producto.body.data,
+        productoEnCategoria,
+        movimiento.body.data.producto,
+        movimientoListado.producto,
+      ]) {
+        expect(resultado).toBeDefined();
+        expect(resultado).not.toHaveProperty("precioCompra");
+        expect(resultado).not.toHaveProperty("precioCompraPaquete");
+      }
+
+      const productoAdmin = await llamar(
+        "get",
+        `/productos/${A.productoId}`,
+        A.token
+      );
+      expect(productoAdmin.status).toBe(200);
+      expect(productoAdmin.body.data).toHaveProperty("precioCompra");
+      expect(productoAdmin.body.data).toHaveProperty("precioCompraPaquete");
     });
   });
 
@@ -505,8 +567,14 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)("integración HTTP: aislamiento entre comerc
     it("la recaudación de cada comercio suma solo sus propias ventas", async () => {
       const resA = await llamar("get", `/estadisticas/recaudacion${rango}`, A.token);
       const resB = await llamar("get", `/estadisticas/recaudacion${rango}`, B.token);
+      const vendedor = await llamar(
+        "get",
+        `/estadisticas/recaudacion${rango}`,
+        A.vendedorToken
+      );
       expect(resA.status).toBe(200);
       expect(resB.status).toBe(200);
+      expect(vendedor.status).toBe(403);
       expect(resA.body.data.totalRecaudado).toBe(400); // 2 unidades × 200
       expect(resB.body.data.totalRecaudado).toBe(200); // 1 unidad × 200
     });
@@ -829,6 +897,8 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)("integración HTTP: aislamiento entre comerc
         A.vendedorToken
       );
       expect(res.status).toBe(200);
+      expect(res.body.data).not.toHaveProperty("precioCompra");
+      expect(res.body.data).not.toHaveProperty("precioCompraPaquete");
     });
   });
 
@@ -1073,6 +1143,123 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)("integración HTTP: aislamiento entre comerc
         })
       ).id;
     }, 30000);
+
+    describe("permisos del vendedor", () => {
+      it("limita listado y total a sus ventas e ignora vendedorId de la query", async () => {
+        const pagina = await llamar(
+          "get",
+          `/ventas${rangoMarzo}&vendedorId=${A.adminId}&limit=1`,
+          A.vendedorToken
+        );
+        expect(pagina.status).toBe(200);
+        expect(pagina.body.data).toHaveLength(1);
+        expect(pagina.body.meta.total).toBe(2);
+        expect(pagina.body.meta.totalPaginas).toBe(2);
+        expect(pagina.body.data[0].vendedor.id).toBe(A.vendedorId);
+
+        const vendedor = await llamar(
+          "get",
+          `/ventas${rangoMarzo}&vendedorId=${A.adminId}&limit=100`,
+          A.vendedorToken
+        );
+        expect(idsDe(vendedor).sort()).toEqual(
+          [ventaVendedorCompletadaA, ventaVendedorAnuladaA].sort()
+        );
+        expect(vendedor.body.meta.total).toBe(2);
+
+        const vendedorFiltroInvalido = await llamar(
+          "get",
+          `/ventas${rangoMarzo}&vendedorId=abc`,
+          A.vendedorToken
+        );
+        expect(vendedorFiltroInvalido.status).toBe(200);
+        expect(vendedorFiltroInvalido.body.meta.total).toBe(2);
+
+        const administrador = await llamar(
+          "get",
+          `/ventas${rangoMarzo}&limit=100`,
+          A.token
+        );
+        expect(idsDe(administrador).sort()).toEqual(
+          [
+            ventaAdminA,
+            ventaAdmin2A,
+            ventaVendedorCompletadaA,
+            ventaVendedorAnuladaA,
+            ventaSinVendedorA,
+            ventaPendienteA,
+          ].sort()
+        );
+      });
+
+      it("devuelve 404 para ventas ajenas o de otro comercio", async () => {
+        expect(
+          (
+            await llamar("get", `/ventas/${ventaAdminA}`, A.vendedorToken)
+          ).status
+        ).toBe(404);
+        expect(
+          (
+            await llamar("get", `/ventas/${B.ventaId}`, A.vendedorToken)
+          ).status
+        ).toBe(404);
+      });
+
+      it("oculta costos del detalle al vendedor y los conserva para ADMIN", async () => {
+        const listadoVendedor = await llamar(
+          "get",
+          "/ventas?limit=100",
+          A.vendedorToken
+        );
+        expect(listadoVendedor.status).toBe(200);
+        const ventaEnListadoVendedor = (listadoVendedor.body.data as any[]).find(
+          (venta) => venta.id === ventaVendedorA
+        );
+        expect(ventaEnListadoVendedor).toBeDefined();
+        expect(ventaEnListadoVendedor.detalles[0]).not.toHaveProperty(
+          "costoUnitario"
+        );
+
+        const listadoAdmin = await llamar(
+          "get",
+          "/ventas?limit=100",
+          A.token
+        );
+        expect(listadoAdmin.status).toBe(200);
+        const ventaEnListadoAdmin = (listadoAdmin.body.data as any[]).find(
+          (venta) => venta.id === ventaVendedorA
+        );
+        expect(ventaEnListadoAdmin).toBeDefined();
+        expect(ventaEnListadoAdmin.detalles[0].costoUnitario).toBe("50");
+
+        const vendedor = await llamar(
+          "get",
+          `/ventas/${ventaVendedorA}`,
+          A.vendedorToken
+        );
+        expect(vendedor.status).toBe(200);
+        expect(vendedor.body.data.detalles[0]).not.toHaveProperty(
+          "costoUnitario"
+        );
+        expect(vendedor.body.data.detalles[0].producto).not.toHaveProperty(
+          "precioCompra"
+        );
+        expect(vendedor.body.data.detalles[0].producto).not.toHaveProperty(
+          "precioCompraPaquete"
+        );
+
+        const administrador = await llamar(
+          "get",
+          `/ventas/${ventaVendedorA}`,
+          A.token
+        );
+        expect(administrador.status).toBe(200);
+        expect(administrador.body.data.detalles[0].costoUnitario).toBe("50");
+        expect(
+          administrador.body.data.detalles[0].producto.precioCompra
+        ).toBe("50");
+      });
+    });
 
     describe("quién realizó la venta", () => {
       it("una venta del administrador trae nombre y rol, nunca email ni password", async () => {

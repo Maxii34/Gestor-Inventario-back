@@ -16,17 +16,18 @@
 
 1. Rotar la credencial de BD expuesta en `Dockerfile:16` y eliminar el
    `DATABASE_URL` hardcodeado (usar solo runtime `env_file`/secretos del entorno).
-2. Proteger `GET /estadisticas/recaudacion` con `verificarToken` (ya importado,
-   hoy sin usar) + validación Zod de `desde/hasta`.
+2. Proteger `GET /estadisticas/recaudacion` con `verificarToken` + `esAdmin` y
+   validar `desde/hasta`; los VENDEDOR reciben 403.
 3. `cors({ origin: [FRONTEND_URL] })`, `helmet()`, `express.json({ limit: "100kb" })`,
    `morgan` solo en dev, `rate-limit` en `login/refresh`, fail-fast si falta
    `JWT_SECRET` (hoy `as string` en `usuario.service.ts:28` y `auth.middleware.ts:5`).
 4. Extender `validate` a `params/query` (hoy solo `body`): schemas `id`, `page/limit`
    (tope 50), fechas.
 
-**Validación:** `npm test` en verde; `curl` sin token a `/estadisticas/recaudacion`
-→ `401`; `curl` con `Origin` no permitido → bloqueado; `login` con 11 intentos
-rápidos → `429`; arranque sin `JWT_SECRET` → falla explícita, no `500` tardío.
+**Validación:** ADMIN obtiene 200 y VENDEDOR 403 en `/estadisticas/recaudacion`;
+sin token responde `401`. `curl` con `Origin` no permitido → bloqueado; `login`
+con 11 intentos rápidos → `429`; arranque sin `JWT_SECRET` → falla explícita,
+no `500` tardío.
 
 ## Etapa 1 — Esquema multiempresa + migración con backfill (con schema)
 

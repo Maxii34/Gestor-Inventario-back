@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { categoriaService } from "../service/categoria.service";
 import { AuthRequest, requireComercio } from "../middlewares/auth.middleware";
 import { leerPaginacion } from "../utils/paginacion";
+import { mapearRespuestaPorRol } from "../utils/mapearRespuestaPorRol";
 
 // Ya no hay try/catch: Express 5 detecta el error lanzado dentro del async
 // automáticamente y lo manda directo al errorHandler central (app.ts).
@@ -27,8 +28,13 @@ export const categoriaController = {
 
   getById: async (req: Request, res: Response) => {
     const id = Number(req.params.id);
-    const categoria = await categoriaService.getById(id, requireComercio(req as AuthRequest));
-    res.status(200).json({ ok: true, mensaje: "Categoría encontrada", data: categoria });
+    const auth = req as AuthRequest;
+    const categoria = await categoriaService.getById(id, requireComercio(auth));
+    res.status(200).json({
+      ok: true,
+      mensaje: "Categoría encontrada",
+      data: mapearRespuestaPorRol(categoria, auth.usuario?.rol),
+    });
   },
 
   create: async (req: Request, res: Response) => {
