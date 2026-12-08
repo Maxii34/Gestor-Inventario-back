@@ -76,7 +76,32 @@ export const serieQuerySchema = periodoBaseSchema
   })
   .superRefine(refinarPeriodo);
 
+export const productosQuerySchema = periodoBaseSchema
+  .extend({
+    orden: z
+      .enum(["mas_vendidos", "mayor_facturacion", "menos_vendidos"])
+      .default("mas_vendidos"),
+    limite: z.coerce
+      .number()
+      .int("El límite debe ser un número entero")
+      .min(1, "El límite debe ser al menos 1")
+      .max(50, "El límite no puede superar 50")
+      .default(10),
+  })
+  .superRefine(refinarPeriodo);
+
+export const sinMovimientoQuerySchema = z.object({
+  dias: z.coerce
+    .number()
+    .int("Los días deben ser un número entero")
+    .min(7, "Los días deben ser al menos 7")
+    .max(365, "Los días no pueden superar 365")
+    .default(30),
+});
+
 export type PeriodoEstadistica = (typeof PERIODOS_ESTADISTICA)[number];
 export type PeriodoQuery = z.infer<typeof periodoQuerySchema>;
 export type Granularidad = z.infer<typeof serieQuerySchema>["granularidad"];
 export type SerieQuery = z.infer<typeof serieQuerySchema>;
+export type ProductosQuery = z.infer<typeof productosQuerySchema>;
+export type SinMovimientoQuery = z.infer<typeof sinMovimientoQuerySchema>;

@@ -3,6 +3,7 @@ import { ventaRepository } from "../repositores/venta.repository";
 import { usuarioRepository } from "../repositores/usuario.repository";
 import { BadRequestError } from "../utils/errors";
 import {
+  diferenciaEnDias,
   esFechaISOValida,
   finDeDiaArgentina,
   hoyArgentina,
@@ -52,6 +53,12 @@ const redondear2 = (valor: number) =>
 
 const aNumero = (valor: unknown): number =>
   valor === null || valor === undefined ? 0 : Number(valor);
+
+const aISO = (valor: unknown): string | null => {
+  if (valor === null || valor === undefined) return null;
+  const fecha = valor instanceof Date ? valor : new Date(valor as string);
+  return Number.isNaN(fecha.getTime()) ? null : fecha.toISOString();
+};
 
 // La columna "fecha" es timestamp sin zona con el instante en UTC. Para comparar
 // contra un rango paramétrico se envía el instante UTC como texto sin ambigüedad.
@@ -442,6 +449,142 @@ const consultarActividad = async (
   `);
 };
 
+type OrdenProductos = "mas_vendidos" | "mayor_facturacion" | "menos_vendidos";
+
+interface FilaProductoRanking {
+  productoId: unknown;
+  nombre: string;
+  categoria: string;
+  unidades: unknown;
+  ventas: unknown;
+  ganancia: unknown;
+  stock: unknown;
+}
+
+const consultarProductos = async (
+  comercioId: number,
+  desde: Date,
+  hasta: Date,
+  orden: OrdenProductos,
+  limite: number
+) => {
+  const ordenSql =
+    orden === "mas_vendidos"
+      ? Prisma.sql`unidades DESC, ventas DESC, p."nombre" ASC`
+      : orden === "mayor_facturacion"
+        ? Prisma.sql`ventas DESC, unidades DESC, p."nombre" ASC`
+        : Prisma.sql`unidades ASC, p."nombre" ASC`;
+
+  const filtroSql =
+    orden === "menos_vendidos"
+      ? Prisma.sql`AND p."activo" = true AND p."stock" > 0`
+      : Prisma.sql`AND s."unidades" IS NOT NULL`;
+
+  const filas = await prisma.$queryRaw<FilaProductoRanking[]>(Prisma.sql`
+    SELECT
+      p."id" AS "productoId",
+      p."nombre" AS nombre,
+      c."nombre" AS categoria,
+      COALESCE(s."unidades", 0) AS unidades,
+      COALESCE(s."ventas", 0) AS ventas,
+      COALESCE(s."ganancia", 0) AS ganancia,
+      p."stock" AS stock
+    FROM "Producto" p
+    JOIN "Categoria" c
+      ON c."id" = p."categoriaId" AND c."comercioId" = p."comercioId"
+    LEFT JOIN (
+      SELECT
+        d."productoId" AS "productoId",
+        SUM(d."cantidad") AS unidades,
+        SUM(d."subtotal") AS ventas,
+        SUM(CASE WHEN d."costoUnitario" IS NOT NULL
+                 THEN d."subtotal" - d."costoUnitario" * d."cantidad"
+                 ELSE 0 END) AS ganancia
+      FROM "DetalleVenta" d
+      JOIN "Venta" v
+        ON v."id" = d."ventaId" AND v."comercioId" = d."comercioId"
+      WHERE ${rangoSql(comercioId, desde, hasta)}
+      GROUP BY d."productoId"
+    ) s ON s."productoId" = p."id"
+    WHERE p."comercioId" = ${comercioId}
+      ${filtroSql}
+    ORDER BY ${ordenSql}
+    LIMIT ${limite}
+  `);
+
+  return filas.map((fila) => ({
+    productoId: aNumero(fila.productoId),
+    nombre: fila.nombre,
+    categoria: fila.categoria,
+    unidades: aNumero(fila.unidades),
+    ventas: redondear2(aNumero(fila.ventas)),
+    ganancia: redondear2(aNumero(fila.ganancia)),
+    stock: aNumero(fila.stock),
+  }));
+};
+
+interface FilaSinMovimiento {
+  productoId: unknown;
+  nombre: string;
+  stock: unknown;
+  precioCompra: unknown;
+  ultimaVenta: unknown;
+}
+
+const consultarSinMovimiento = async (
+  comercioId: number,
+  dias: number,
+  ahora: Date = new Date()
+) => {
+  const hoyISO = hoyArgentina(ahora);
+  const corte = inicioDeDiaArgentina(sumarDias(hoyISO, -dias));
+
+  const filas = await prisma.$queryRaw<FilaSinMovimiento[]>(Prisma.sql`
+    SELECT
+      p."id" AS "productoId",
+      p."nombre" AS nombre,
+      p."stock" AS stock,
+      p."precioCompra" AS "precioCompra",
+      u."ultimaVenta" AS "ultimaVenta"
+    FROM "Producto" p
+    LEFT JOIN (
+      SELECT d."productoId" AS "productoId", MAX(v."fecha") AS "ultimaVenta"
+      FROM "DetalleVenta" d
+      JOIN "Venta" v
+        ON v."id" = d."ventaId" AND v."comercioId" = d."comercioId"
+      WHERE d."comercioId" = ${comercioId}
+        AND v."estado" = ${EstadoVenta.COMPLETADA}::"EstadoVenta"
+        AND v."fecha" <= ${timestampUTC(ahora)}::timestamp
+      GROUP BY d."productoId"
+    ) u ON u."productoId" = p."id"
+    WHERE p."comercioId" = ${comercioId}
+      AND p."activo" = true
+      AND p."stock" > 0
+      AND p."fechaCreacion" < ${timestampUTC(corte)}::timestamp
+      AND (u."ultimaVenta" IS NULL
+           OR u."ultimaVenta" < ${timestampUTC(corte)}::timestamp)
+    ORDER BY (p."stock" * p."precioCompra") DESC
+    LIMIT 50
+  `);
+
+  return filas.map((fila) => {
+    const stock = aNumero(fila.stock);
+    const precioCompra = aNumero(fila.precioCompra);
+    const ultimaVenta = aISO(fila.ultimaVenta);
+
+    return {
+      productoId: aNumero(fila.productoId),
+      nombre: fila.nombre,
+      stock,
+      valorStock: redondear2(stock * precioCompra),
+      ultimaVenta,
+      diasSinVenta: ultimaVenta
+        ? diferenciaEnDias(hoyArgentina(new Date(ultimaVenta)), hoyISO)
+        : null,
+    };
+  });
+};
+
 const filaVacia = (vendedor: VendedorResumen | null): AcumuladoVendedor => ({
   vendedor,
   cantidadVentas: 0,
@@ -667,7 +810,11 @@ export const estadisticaService = {
           total: acumulado.anuladas.total + fila.anuladas.total,
         },
       }),
-      { cantidadVentas: 0, totalVendido: 0, anuladas: { cantidad: 0, total: 0 } }
+      {
+        cantidadVentas: 0,
+        totalVendido: 0,
+        anuladas: { cantidad: 0, total: 0 },
+      }
     );
 
     return {
@@ -688,4 +835,20 @@ export const estadisticaService = {
       },
     };
   },
+
+  getProductos: async (
+    comercioId: number,
+    periodo: PeriodoResuelto,
+    opciones: { orden: OrdenProductos; limite: number }
+  ) =>
+    consultarProductos(
+      comercioId,
+      periodo.desde,
+      periodo.hasta,
+      opciones.orden,
+      opciones.limite
+    ),
+
+  getSinMovimiento: async (comercioId: number, dias: number) =>
+    consultarSinMovimiento(comercioId, dias),
 };

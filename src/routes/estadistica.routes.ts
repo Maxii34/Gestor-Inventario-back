@@ -25,6 +25,18 @@ router.get(
   esAdmin,
   estadisticaController.getActividad
 );
+router.get(
+  "/productos",
+  verificarToken,
+  esAdmin,
+  estadisticaController.getProductos
+);
+router.get(
+  "/sin-movimiento",
+  verificarToken,
+  esAdmin,
+  estadisticaController.getSinMovimiento
+);
 router.get("/vendedores", verificarToken, esAdmin, estadisticaController.getVendedores);
 
 export default router;

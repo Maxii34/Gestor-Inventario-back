@@ -5,7 +5,9 @@ import { AuthRequest, requireComercio } from "../middlewares/auth.middleware";
 import { rangoFechasQuerySchema } from "../validators/venta.validation";
 import {
   periodoQuerySchema,
+  productosQuerySchema,
   serieQuerySchema,
+  sinMovimientoQuerySchema,
 } from "../validators/estadistica.validation";
 import { resolverPeriodo } from "../utils/periodos";
 
@@ -121,7 +123,47 @@ export const estadisticaController = {
     );
     res.status(200).json({
       ok: true,
-      mensaje: "Estadísticas de vendedores obtenidas correctamente",
+      mensaje: "Estad��sticas de vendedores obtenidas correctamente",
+      data: resultado,
+    });
+  },
+
+  getProductos: async (req: Request, res: Response) => {
+    const query = productosQuerySchema.safeParse(req.query);
+    if (!query.success) {
+      throw new BadRequestError(
+        query.error.issues[0]?.message ?? "Parǭmetros de productos invǭlidos"
+      );
+    }
+
+    const periodo = resolverPeriodo(query.data);
+    const resultado = await estadisticaService.getProductos(
+      requireComercio(req as AuthRequest),
+      periodo,
+      { orden: query.data.orden, limite: query.data.limite }
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Estad��sticas de productos obtenidas correctamente",
+      data: resultado,
+    });
+  },
+
+  getSinMovimiento: async (req: Request, res: Response) => {
+    const query = sinMovimientoQuerySchema.safeParse(req.query);
+    if (!query.success) {
+      throw new BadRequestError(
+        query.error.issues[0]?.message ?? "Parǭmetro 'dias' invǭlido"
+      );
+    }
+
+    const resultado = await estadisticaService.getSinMovimiento(
+      requireComercio(req as AuthRequest),
+      query.data.dias
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Productos sin movimiento obtenidos correctamente",
       data: resultado,
     });
   },
