@@ -3,6 +3,21 @@ import { estadisticaService } from "../service/estadistica.service";
 import { BadRequestError } from "../utils/errors";
 import { AuthRequest, requireComercio } from "../middlewares/auth.middleware";
 import { rangoFechasQuerySchema } from "../validators/venta.validation";
+import {
+  periodoQuerySchema,
+  serieQuerySchema,
+} from "../validators/estadistica.validation";
+import { resolverPeriodo } from "../utils/periodos";
+
+const parsearPeriodo = (query: unknown) => {
+  const resultado = periodoQuerySchema.safeParse(query);
+  if (!resultado.success) {
+    throw new BadRequestError(
+      resultado.error.issues[0]?.message ?? "Período de estadísticas inválido"
+    );
+  }
+  return resolverPeriodo(resultado.data);
+};
 
 export const estadisticaController = {
   getRecaudacion: async (req: Request, res: Response) => {
@@ -14,6 +29,43 @@ export const estadisticaController = {
 
     const resultado = await estadisticaService.getRecaudacion(requireComercio(req as AuthRequest), { desde, hasta });
     res.status(200).json({ ok: true, mensaje: "Recaudación obtenida correctamente", data: resultado });
+  },
+
+  getResumen: async (req: Request, res: Response) => {
+    const periodo = parsearPeriodo(req.query);
+    const resultado = await estadisticaService.getResumen(
+      requireComercio(req as AuthRequest),
+      periodo
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Resumen de ventas obtenido correctamente",
+      data: resultado,
+    });
+  },
+
+  getSerie: async (req: Request, res: Response) => {
+    const query = serieQuerySchema.safeParse(req.query);
+    if (!query.success) {
+      throw new BadRequestError(
+        query.error.issues[0]?.message ?? "Serie de ventas inválida"
+      );
+    }
+
+    const periodo = resolverPeriodo(query.data);
+    const resultado = await estadisticaService.getSerie(
+      requireComercio(req as AuthRequest),
+      periodo,
+      {
+        granularidad: query.data.granularidad,
+        comparar: query.data.comparar,
+      }
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Serie de ventas obtenida correctamente",
+      data: resultado,
+    });
   },
 
   getVendedores: async (req: Request, res: Response) => {
