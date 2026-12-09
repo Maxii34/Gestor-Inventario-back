@@ -8,8 +8,17 @@ import {
   productosQuerySchema,
   serieQuerySchema,
   sinMovimientoQuerySchema,
+  inventarioProductosQuerySchema,
 } from "../validators/estadistica.validation";
 import { resolverPeriodo } from "../utils/periodos";
+import { leerPaginacion } from "../utils/paginacion";
+
+const LIMITE_ESTADISTICAS = 50;
+
+const paginacion = (query: Request["query"]) => {
+  const { page, limit } = leerPaginacion(query);
+  return { page, limit: Math.min(limit, LIMITE_ESTADISTICAS) };
+};
 
 const parsearPeriodo = (query: unknown) => {
   const resultado = periodoQuerySchema.safeParse(query);
@@ -137,15 +146,19 @@ export const estadisticaController = {
     }
 
     const periodo = resolverPeriodo(query.data);
+    const { page, limit: limitPaginado } = paginacion(req.query);
+    const limit =
+      req.query.limit !== undefined ? limitPaginado : query.data.limite;
     const resultado = await estadisticaService.getProductos(
       requireComercio(req as AuthRequest),
       periodo,
-      { orden: query.data.orden, limite: query.data.limite }
+      { orden: query.data.orden, page, limit }
     );
     res.status(200).json({
       ok: true,
       mensaje: "Estad��sticas de productos obtenidas correctamente",
-      data: resultado,
+      data: resultado.data,
+      meta: resultado.meta,
     });
   },
 
@@ -157,14 +170,42 @@ export const estadisticaController = {
       );
     }
 
+    const { page, limit } = paginacion(req.query);
     const resultado = await estadisticaService.getSinMovimiento(
       requireComercio(req as AuthRequest),
-      query.data.dias
+      query.data.dias,
+      page,
+      limit
     );
     res.status(200).json({
       ok: true,
       mensaje: "Productos sin movimiento obtenidos correctamente",
-      data: resultado,
+      data: resultado.data,
+      meta: resultado.meta,
+      resumen: resultado.resumen,
+    });
+  },
+
+  getInventarioProductos: async (req: Request, res: Response) => {
+    const query = inventarioProductosQuerySchema.safeParse(req.query);
+    if (!query.success) {
+      throw new BadRequestError(
+        query.error.issues[0]?.message ?? "Parámetro 'orden' inválido"
+      );
+    }
+
+    const { page, limit } = paginacion(req.query);
+    const resultado = await estadisticaService.getInventarioProductos(
+      requireComercio(req as AuthRequest),
+      query.data.orden,
+      page,
+      limit
+    );
+    res.status(200).json({
+      ok: true,
+      mensaje: "Productos de inventario obtenidos correctamente",
+      data: resultado.data,
+      meta: resultado.meta,
     });
   },
 

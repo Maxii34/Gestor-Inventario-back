@@ -469,66 +469,91 @@ interface FilaProductoRanking {
   stock: unknown;
 }
 
+const filtroProductosSql = (orden: OrdenProductos) =>
+  orden === "menos_vendidos"
+    ? Prisma.sql`AND p."activo" = true AND p."stock" > 0`
+    : Prisma.sql`AND s."unidades" IS NOT NULL`;
+
+const ventasPorProductoSql = (comercioId: number, desde: Date, hasta: Date) =>
+  Prisma.sql`(
+    SELECT
+      d."productoId" AS "productoId",
+      SUM(d."cantidad") AS unidades,
+      SUM(d."subtotal") AS ventas,
+      SUM(CASE WHEN d."costoUnitario" IS NOT NULL
+               THEN d."subtotal" - d."costoUnitario" * d."cantidad"
+               ELSE 0 END) AS ganancia
+    FROM "DetalleVenta" d
+    JOIN "Venta" v
+      ON v."id" = d."ventaId" AND v."comercioId" = d."comercioId"
+    WHERE ${rangoSql(comercioId, desde, hasta)}
+    GROUP BY d."productoId"
+  ) s`;
+
 const consultarProductos = async (
   comercioId: number,
   desde: Date,
   hasta: Date,
   orden: OrdenProductos,
-  limite: number
+  page: number,
+  limit: number
 ) => {
   const ordenSql =
     orden === "mas_vendidos"
-      ? Prisma.sql`unidades DESC, ventas DESC, p."nombre" ASC`
+      ? Prisma.sql`unidades DESC, ventas DESC, p."nombre" ASC, p."id" ASC`
       : orden === "mayor_facturacion"
-        ? Prisma.sql`ventas DESC, unidades DESC, p."nombre" ASC`
-        : Prisma.sql`unidades ASC, p."nombre" ASC`;
+        ? Prisma.sql`ventas DESC, unidades DESC, p."nombre" ASC, p."id" ASC`
+        : Prisma.sql`unidades ASC, p."nombre" ASC, p."id" ASC`;
 
-  const filtroSql =
-    orden === "menos_vendidos"
-      ? Prisma.sql`AND p."activo" = true AND p."stock" > 0`
-      : Prisma.sql`AND s."unidades" IS NOT NULL`;
+  const filtroSql = filtroProductosSql(orden);
+  const offset = (page - 1) * limit;
 
-  const filas = await prisma.$queryRaw<FilaProductoRanking[]>(Prisma.sql`
-    SELECT
-      p."id" AS "productoId",
-      p."nombre" AS nombre,
-      c."nombre" AS categoria,
-      COALESCE(s."unidades", 0) AS unidades,
-      COALESCE(s."ventas", 0) AS ventas,
-      COALESCE(s."ganancia", 0) AS ganancia,
-      p."stock" AS stock
-    FROM "Producto" p
-    JOIN "Categoria" c
-      ON c."id" = p."categoriaId" AND c."comercioId" = p."comercioId"
-    LEFT JOIN (
+  const [filas, totales] = await Promise.all([
+    prisma.$queryRaw<FilaProductoRanking[]>(Prisma.sql`
       SELECT
-        d."productoId" AS "productoId",
-        SUM(d."cantidad") AS unidades,
-        SUM(d."subtotal") AS ventas,
-        SUM(CASE WHEN d."costoUnitario" IS NOT NULL
-                 THEN d."subtotal" - d."costoUnitario" * d."cantidad"
-                 ELSE 0 END) AS ganancia
-      FROM "DetalleVenta" d
-      JOIN "Venta" v
-        ON v."id" = d."ventaId" AND v."comercioId" = d."comercioId"
-      WHERE ${rangoSql(comercioId, desde, hasta)}
-      GROUP BY d."productoId"
-    ) s ON s."productoId" = p."id"
-    WHERE p."comercioId" = ${comercioId}
-      ${filtroSql}
-    ORDER BY ${ordenSql}
-    LIMIT ${limite}
-  `);
+        p."id" AS "productoId",
+        p."nombre" AS nombre,
+        c."nombre" AS categoria,
+        COALESCE(s."unidades", 0) AS unidades,
+        COALESCE(s."ventas", 0) AS ventas,
+        COALESCE(s."ganancia", 0) AS ganancia,
+        p."stock" AS stock
+      FROM "Producto" p
+      JOIN "Categoria" c
+        ON c."id" = p."categoriaId" AND c."comercioId" = p."comercioId"
+      LEFT JOIN ${ventasPorProductoSql(comercioId, desde, hasta)}
+        ON s."productoId" = p."id"
+      WHERE p."comercioId" = ${comercioId}
+        ${filtroSql}
+      ORDER BY ${ordenSql}
+      LIMIT ${limit} OFFSET ${offset}
+    `),
+    prisma.$queryRaw<{ total: unknown }[]>(Prisma.sql`
+      SELECT COUNT(*) AS total
+      FROM "Producto" p
+      JOIN "Categoria" c
+        ON c."id" = p."categoriaId" AND c."comercioId" = p."comercioId"
+      LEFT JOIN ${ventasPorProductoSql(comercioId, desde, hasta)}
+        ON s."productoId" = p."id"
+      WHERE p."comercioId" = ${comercioId}
+        ${filtroSql}
+    `),
+  ]);
 
-  return filas.map((fila) => ({
-    productoId: aNumero(fila.productoId),
-    nombre: fila.nombre,
-    categoria: fila.categoria,
-    unidades: aNumero(fila.unidades),
-    ventas: redondear2(aNumero(fila.ventas)),
-    ganancia: redondear2(aNumero(fila.ganancia)),
-    stock: aNumero(fila.stock),
-  }));
+  const total = aNumero(totales[0]?.total);
+
+  return {
+    data: filas.map((fila) => ({
+      productoId: aNumero(fila.productoId),
+      nombre: fila.nombre,
+      categoria: fila.categoria,
+      unidades: aNumero(fila.unidades),
+      ventas: redondear2(aNumero(fila.ventas)),
+      ganancia: redondear2(aNumero(fila.ganancia)),
+      stock: aNumero(fila.stock),
+    })),
+    meta: { total, page, limit, totalPaginas: Math.ceil(total / limit) },
+  };
 };
 
 interface FilaSinMovimiento {
@@ -539,58 +564,93 @@ interface FilaSinMovimiento {
   ultimaVenta: unknown;
 }
 
-const consultarSinMovimiento = async (
-  comercioId: number,
-  dias: number,
-  ahora: Date = new Date()
-) => {
-  const hoyISO = hoyArgentina(ahora);
-  const corte = inicioDeDiaArgentina(sumarDias(hoyISO, -dias));
+interface FilaResumenSinMovimiento {
+  totalProductos: unknown;
+  valorTotalStock: unknown;
+}
 
-  const filas = await prisma.$queryRaw<FilaSinMovimiento[]>(Prisma.sql`
-    SELECT
-      p."id" AS "productoId",
-      p."nombre" AS nombre,
-      p."stock" AS stock,
-      p."precioCompra" AS "precioCompra",
-      u."ultimaVenta" AS "ultimaVenta"
-    FROM "Producto" p
-    LEFT JOIN (
-      SELECT d."productoId" AS "productoId", MAX(v."fecha") AS "ultimaVenta"
-      FROM "DetalleVenta" d
-      JOIN "Venta" v
-        ON v."id" = d."ventaId" AND v."comercioId" = d."comercioId"
-      WHERE d."comercioId" = ${comercioId}
-        AND v."estado" = ${EstadoVenta.COMPLETADA}::"EstadoVenta"
-        AND v."fecha" <= ${timestampUTC(ahora)}::timestamp
-      GROUP BY d."productoId"
-    ) u ON u."productoId" = p."id"
-    WHERE p."comercioId" = ${comercioId}
+const ultimaVentaPorProductoSql = (comercioId: number, ahora: Date) =>
+  Prisma.sql`(
+    SELECT d."productoId" AS "productoId", MAX(v."fecha") AS "ultimaVenta"
+    FROM "DetalleVenta" d
+    JOIN "Venta" v
+      ON v."id" = d."ventaId" AND v."comercioId" = d."comercioId"
+    WHERE d."comercioId" = ${comercioId}
+      AND v."estado" = ${EstadoVenta.COMPLETADA}::"EstadoVenta"
+      AND v."fecha" <= ${timestampUTC(ahora)}::timestamp
+    GROUP BY d."productoId"
+  ) u`;
+
+const whereSinMovimientoSql = (comercioId: number, corte: Date) =>
+  Prisma.sql`p."comercioId" = ${comercioId}
       AND p."activo" = true
       AND p."stock" > 0
       AND p."fechaCreacion" < ${timestampUTC(corte)}::timestamp
       AND (u."ultimaVenta" IS NULL
-           OR u."ultimaVenta" < ${timestampUTC(corte)}::timestamp)
-    ORDER BY (p."stock" * p."precioCompra") DESC
-    LIMIT 50
-  `);
+           OR u."ultimaVenta" < ${timestampUTC(corte)}::timestamp)`;
 
-  return filas.map((fila) => {
-    const stock = aNumero(fila.stock);
-    const precioCompra = aNumero(fila.precioCompra);
-    const ultimaVenta = aISO(fila.ultimaVenta);
+const consultarSinMovimiento = async (
+  comercioId: number,
+  dias: number,
+  page: number,
+  limit: number,
+  ahora: Date = new Date()
+) => {
+  const hoyISO = hoyArgentina(ahora);
+  const corte = inicioDeDiaArgentina(sumarDias(hoyISO, -dias));
+  const offset = (page - 1) * limit;
 
-    return {
-      productoId: aNumero(fila.productoId),
-      nombre: fila.nombre,
-      stock,
-      valorStock: redondear2(stock * precioCompra),
-      ultimaVenta,
-      diasSinVenta: ultimaVenta
-        ? diferenciaEnDias(hoyArgentina(new Date(ultimaVenta)), hoyISO)
-        : null,
-    };
-  });
+  const [filas, totales] = await Promise.all([
+    prisma.$queryRaw<FilaSinMovimiento[]>(Prisma.sql`
+      SELECT
+        p."id" AS "productoId",
+        p."nombre" AS nombre,
+        p."stock" AS stock,
+        p."precioCompra" AS "precioCompra",
+        u."ultimaVenta" AS "ultimaVenta"
+      FROM "Producto" p
+      LEFT JOIN ${ultimaVentaPorProductoSql(comercioId, ahora)}
+        ON u."productoId" = p."id"
+      WHERE ${whereSinMovimientoSql(comercioId, corte)}
+      ORDER BY (p."stock" * p."precioCompra") DESC, p."id" ASC
+      LIMIT ${limit} OFFSET ${offset}
+    `),
+    prisma.$queryRaw<FilaResumenSinMovimiento[]>(Prisma.sql`
+      SELECT
+        COUNT(*) AS "totalProductos",
+        COALESCE(SUM(p."stock" * p."precioCompra"), 0) AS "valorTotalStock"
+      FROM "Producto" p
+      LEFT JOIN ${ultimaVentaPorProductoSql(comercioId, ahora)}
+        ON u."productoId" = p."id"
+      WHERE ${whereSinMovimientoSql(comercioId, corte)}
+    `),
+  ]);
+
+  const total = aNumero(totales[0]?.totalProductos);
+
+  return {
+    data: filas.map((fila) => {
+      const stock = aNumero(fila.stock);
+      const precioCompra = aNumero(fila.precioCompra);
+      const ultimaVenta = aISO(fila.ultimaVenta);
+
+      return {
+        productoId: aNumero(fila.productoId),
+        nombre: fila.nombre,
+        stock,
+        valorStock: redondear2(stock * precioCompra),
+        ultimaVenta,
+        diasSinVenta: ultimaVenta
+          ? diferenciaEnDias(hoyArgentina(new Date(ultimaVenta)), hoyISO)
+          : null,
+      };
+    }),
+    meta: { total, page, limit, totalPaginas: Math.ceil(total / limit) },
+    resumen: {
+      totalProductos: total,
+      valorTotalStock: redondear2(aNumero(totales[0]?.valorTotalStock)),
+    },
+  };
 };
 
 interface FilaResumenInventario {
@@ -661,6 +721,93 @@ const consultarInventario = async (comercioId: number) => {
       stock: aNumero(fila.stock),
       valorCosto: redondear2(aNumero(fila.valorCosto)),
     })),
+  };
+};
+
+type OrdenInventarioProductos =
+  | "mayor_valor"
+  | "mayor_stock"
+  | "stock_bajo"
+  | "sin_stock";
+
+interface FilaInventarioProducto {
+  productoId: unknown;
+  nombre: string;
+  categoria: string;
+  stock: unknown;
+  stockMinimo: unknown;
+  valorCosto: unknown;
+  valorVenta: unknown;
+}
+
+const filtroInventarioProductoSql = (orden: OrdenInventarioProductos) => {
+  if (orden === "stock_bajo") {
+    return Prisma.sql`AND p."stock" > 0 AND p."stock" <= p."stockMinimo"`;
+  }
+  if (orden === "sin_stock") {
+    return Prisma.sql`AND p."stock" <= 0`;
+  }
+  return Prisma.sql`AND p."stock" > 0`;
+};
+
+const ordenInventarioProductoSql = (orden: OrdenInventarioProductos) =>
+  orden === "mayor_valor"
+    ? Prisma.sql`(p."stock" * p."precioCompra") DESC, p."id" ASC`
+    : orden === "mayor_stock"
+      ? Prisma.sql`p."stock" DESC, p."id" ASC`
+      : Prisma.sql`p."stock" ASC, p."id" ASC`;
+
+const consultarInventarioProductos = async (
+  comercioId: number,
+  orden: OrdenInventarioProductos,
+  page: number,
+  limit: number
+) => {
+  const offset = (page - 1) * limit;
+  const filtroSql = filtroInventarioProductoSql(orden);
+  const whereSql = Prisma.sql`p."comercioId" = ${comercioId}
+      AND p."activo" = true
+      ${filtroSql}`;
+
+  const [filas, totales] = await Promise.all([
+    prisma.$queryRaw<FilaInventarioProducto[]>(Prisma.sql`
+      SELECT
+        p."id" AS "productoId",
+        p."nombre" AS nombre,
+        c."nombre" AS categoria,
+        p."stock" AS stock,
+        p."stockMinimo" AS "stockMinimo",
+        p."stock" * p."precioCompra" AS "valorCosto",
+        p."stock" * p."precioVenta" AS "valorVenta"
+      FROM "Producto" p
+      JOIN "Categoria" c
+        ON c."id" = p."categoriaId" AND c."comercioId" = p."comercioId"
+      WHERE ${whereSql}
+      ORDER BY ${ordenInventarioProductoSql(orden)}
+      LIMIT ${limit} OFFSET ${offset}
+    `),
+    prisma.$queryRaw<{ total: unknown }[]>(Prisma.sql`
+      SELECT COUNT(*) AS total
+      FROM "Producto" p
+      JOIN "Categoria" c
+        ON c."id" = p."categoriaId" AND c."comercioId" = p."comercioId"
+      WHERE ${whereSql}
+    `),
+  ]);
+
+  const total = aNumero(totales[0]?.total);
+
+  return {
+    data: filas.map((fila) => ({
+      productoId: aNumero(fila.productoId),
+      nombre: fila.nombre,
+      categoria: fila.categoria,
+      stock: aNumero(fila.stock),
+      stockMinimo: aNumero(fila.stockMinimo),
+      valorCosto: redondear2(aNumero(fila.valorCosto)),
+      valorVenta: redondear2(aNumero(fila.valorVenta)),
+    })),
+    meta: { total, page, limit, totalPaginas: Math.ceil(total / limit) },
   };
 };
 
@@ -1005,20 +1152,32 @@ export const estadisticaService = {
   getProductos: async (
     comercioId: number,
     periodo: PeriodoResuelto,
-    opciones: { orden: OrdenProductos; limite: number }
+    opciones: { orden: OrdenProductos; page: number; limit: number }
   ) =>
     consultarProductos(
       comercioId,
       periodo.desde,
       periodo.hasta,
       opciones.orden,
-      opciones.limite
+      opciones.page,
+      opciones.limit
     ),
 
-  getSinMovimiento: async (comercioId: number, dias: number) =>
-    consultarSinMovimiento(comercioId, dias),
+  getSinMovimiento: async (
+    comercioId: number,
+    dias: number,
+    page: number,
+    limit: number
+  ) => consultarSinMovimiento(comercioId, dias, page, limit),
 
   getInventario: async (comercioId: number) => consultarInventario(comercioId),
+
+  getInventarioProductos: async (
+    comercioId: number,
+    orden: OrdenInventarioProductos,
+    page: number,
+    limit: number
+  ) => consultarInventarioProductos(comercioId, orden, page, limit),
 
   getMisVentas: async (
     comercioId: number,
