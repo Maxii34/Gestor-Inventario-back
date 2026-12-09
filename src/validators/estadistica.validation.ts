@@ -99,9 +99,18 @@ export const sinMovimientoQuerySchema = z.object({
     .default(30),
 });
 
+export const inventarioProductosQuerySchema = z.object({
+  orden: z
+    .enum(["mayor_valor", "mayor_stock", "stock_bajo", "sin_stock"])
+    .default("mayor_valor"),
+});
+
 export type PeriodoEstadistica = (typeof PERIODOS_ESTADISTICA)[number];
 export type PeriodoQuery = z.infer<typeof periodoQuerySchema>;
 export type Granularidad = z.infer<typeof serieQuerySchema>["granularidad"];
 export type SerieQuery = z.infer<typeof serieQuerySchema>;
 export type ProductosQuery = z.infer<typeof productosQuerySchema>;
 export type SinMovimientoQuery = z.infer<typeof sinMovimientoQuerySchema>;
+export type InventarioProductosQuery = z.infer<
+  typeof inventarioProductosQuerySchema
+>;

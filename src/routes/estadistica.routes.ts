@@ -43,6 +43,12 @@ router.get(
   estadisticaController.getSinMovimiento
 );
 router.get(
+  "/inventario/productos",
+  verificarToken,
+  esAdmin,
+  estadisticaController.getInventarioProductos
+);
+router.get(
   "/inventario",
   verificarToken,
   esAdmin,
