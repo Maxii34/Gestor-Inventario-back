@@ -28,6 +28,8 @@ interface Comercio {
 }
 
 const PERIODO = "periodo=personalizado&desde=2025-05-01&hasta=2025-05-31";
+const PERIODO_JUNIO =
+  "periodo=personalizado&desde=2025-06-01&hasta=2025-06-30";
 const PERIODO_FEBRERO =
   "periodo=personalizado&desde=2025-02-01&hasta=2025-02-28";
 
@@ -55,6 +57,15 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)(
     let B!: Comercio & {
       categoriaId: number;
       productoId: number;
+    };
+    let C!: Comercio & {
+      productoCaroId: number;
+      productoBaratoId: number;
+      productoStockBajoId: number;
+      productoSinStockId: number;
+      productoEmpate1Id: number;
+      productoEmpate2Id: number;
+      productoStockAltoId: number;
     };
 
     const llamar = (
@@ -435,6 +446,128 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)(
         categoriaId: categoriaB.id,
         productoId: productoB.id,
       };
+
+      // ---- Comercio C: datos para distinguir órdenes y paginar ----
+      const baseC = await registrar("c");
+      const categoriaC1 = await prisma.categoria.create({
+        data: { nombre: `C1-${sufijo}`, comercioId: baseC.comercioId },
+      });
+      const categoriaC2 = await prisma.categoria.create({
+        data: { nombre: `C2-${sufijo}`, comercioId: baseC.comercioId },
+      });
+      const productoCaro = await prisma.producto.create({
+        data: {
+          nombre: `Caro-${sufijo}`,
+          precioCompra: 500,
+          precioVenta: 1000,
+          stock: 5,
+          stockMinimo: 1,
+          comercioId: baseC.comercioId,
+          categoriaId: categoriaC1.id,
+        },
+      });
+      const productoBarato = await prisma.producto.create({
+        data: {
+          nombre: `Barato-${sufijo}`,
+          precioCompra: 5,
+          precioVenta: 10,
+          stock: 100,
+          stockMinimo: 1,
+          comercioId: baseC.comercioId,
+          categoriaId: categoriaC2.id,
+        },
+      });
+      const productoStockBajoC = await prisma.producto.create({
+        data: {
+          nombre: `Bajo-C-${sufijo}`,
+          precioCompra: 2,
+          precioVenta: 4,
+          stock: 2,
+          stockMinimo: 5,
+          comercioId: baseC.comercioId,
+          categoriaId: categoriaC1.id,
+        },
+      });
+      const productoSinStockC = await prisma.producto.create({
+        data: {
+          nombre: `SinStock-C-${sufijo}`,
+          precioCompra: 1,
+          precioVenta: 2,
+          stock: 0,
+          comercioId: baseC.comercioId,
+          categoriaId: categoriaC2.id,
+        },
+      });
+      const productoEmpate1 = await prisma.producto.create({
+        data: {
+          nombre: `Empate1-${sufijo}`,
+          precioCompra: 3,
+          precioVenta: 6,
+          stock: 10,
+          comercioId: baseC.comercioId,
+          categoriaId: categoriaC1.id,
+        },
+      });
+      const productoEmpate2 = await prisma.producto.create({
+        data: {
+          nombre: `Empate2-${sufijo}`,
+          precioCompra: 3,
+          precioVenta: 6,
+          stock: 10,
+          comercioId: baseC.comercioId,
+          categoriaId: categoriaC2.id,
+        },
+      });
+      const productoStockAlto = await prisma.producto.create({
+        data: {
+          nombre: `Alto-${sufijo}`,
+          precioCompra: 1,
+          precioVenta: 3,
+          stock: 20,
+          comercioId: baseC.comercioId,
+          categoriaId: categoriaC1.id,
+        },
+      });
+
+      await crearVenta(baseC.comercioId, {
+        fecha: new Date("2025-06-10T15:00:00.000Z"),
+        total: 1000,
+        metodoPago: "EFECTIVO",
+        detalles: [
+          {
+            productoId: productoCaro.id,
+            cantidad: 1,
+            precioUnitario: 1000,
+            subtotal: 1000,
+            costoUnitario: 500,
+          },
+        ],
+      });
+      await crearVenta(baseC.comercioId, {
+        fecha: new Date("2025-06-11T15:00:00.000Z"),
+        total: 100,
+        metodoPago: "EFECTIVO",
+        detalles: [
+          {
+            productoId: productoBarato.id,
+            cantidad: 10,
+            precioUnitario: 10,
+            subtotal: 100,
+            costoUnitario: 5,
+          },
+        ],
+      });
+
+      C = {
+        ...baseC,
+        productoCaroId: productoCaro.id,
+        productoBaratoId: productoBarato.id,
+        productoStockBajoId: productoStockBajoC.id,
+        productoSinStockId: productoSinStockC.id,
+        productoEmpate1Id: productoEmpate1.id,
+        productoEmpate2Id: productoEmpate2.id,
+        productoStockAltoId: productoStockAlto.id,
+      };
     }, 30000);
 
     afterAll(async () => {
@@ -472,6 +605,7 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)(
           `/estadisticas/productos?${PERIODO}`,
           "/estadisticas/sin-movimiento",
           "/estadisticas/inventario",
+          "/estadisticas/inventario/productos",
         ];
 
         for (const ruta of [...administrativos, `/estadisticas/mis-ventas?${PERIODO}`]) {
@@ -770,6 +904,276 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)(
       });
     });
 
+    describe("GET /estadisticas/productos paginado", () => {
+      it("distingue mas_vendidos de mayor_facturacion", async () => {
+        const masVendidos = await llamar(
+          "get",
+          `/estadisticas/productos?${PERIODO_JUNIO}&orden=mas_vendidos&limit=10`,
+          C.token
+        );
+        expect(masVendidos.status, JSON.stringify(masVendidos.body)).toBe(200);
+        expect(masVendidos.body.meta).toEqual({
+          total: 2,
+          page: 1,
+          limit: 10,
+          totalPaginas: 1,
+        });
+        expect(masVendidos.body.data[0].productoId).toBe(C.productoBaratoId);
+
+        const facturacion = await llamar(
+          "get",
+          `/estadisticas/productos?${PERIODO_JUNIO}&orden=mayor_facturacion&limit=10`,
+          C.token
+        );
+        expect(facturacion.status, JSON.stringify(facturacion.body)).toBe(200);
+        expect(facturacion.body.data[0].productoId).toBe(C.productoCaroId);
+      });
+
+      it("pagina menos_vendidos sin solapamientos y cubre todo", async () => {
+        const pagina = (page: number) =>
+          llamar(
+            "get",
+            `/estadisticas/productos?${PERIODO_JUNIO}&orden=menos_vendidos&page=${page}&limit=2`,
+            C.token
+          );
+
+        const p1 = await pagina(1);
+        const p2 = await pagina(2);
+        const p3 = await pagina(3);
+        const p4 = await pagina(4);
+        expect(p1.status, JSON.stringify(p1.body)).toBe(200);
+        expect(p1.body.meta).toEqual({
+          total: 6,
+          page: 1,
+          limit: 2,
+          totalPaginas: 3,
+        });
+        expect(p3.body.meta).toEqual({
+          total: 6,
+          page: 3,
+          limit: 2,
+          totalPaginas: 3,
+        });
+        expect(p4.body.data).toHaveLength(0);
+
+        const ids = [...p1.body.data, ...p2.body.data, ...p3.body.data].map(
+          (fila: any) => fila.productoId
+        );
+        expect(ids).toHaveLength(6);
+        expect(new Set(ids).size).toBe(6);
+        expect(ids).toEqual(
+          expect.arrayContaining([
+            C.productoCaroId,
+            C.productoBaratoId,
+            C.productoStockBajoId,
+            C.productoEmpate1Id,
+            C.productoEmpate2Id,
+            C.productoStockAltoId,
+          ])
+        );
+      });
+
+      it("limita limit al máximo y devuelve vacío fuera de rango", async () => {
+        const grande = await llamar(
+          "get",
+          `/estadisticas/productos?${PERIODO_JUNIO}&orden=menos_vendidos&limit=999`,
+          C.token
+        );
+        expect(grande.body.meta.limit).toBe(50);
+
+        const fuera = await llamar(
+          "get",
+          `/estadisticas/productos?${PERIODO_JUNIO}&orden=menos_vendidos&page=10&limit=2`,
+          C.token
+        );
+        expect(fuera.status).toBe(200);
+        expect(fuera.body.data).toEqual([]);
+        expect(fuera.body.meta).toEqual({
+          total: 6,
+          page: 10,
+          limit: 2,
+          totalPaginas: 3,
+        });
+      });
+
+      it("mantiene ?limite como alias de limit", async () => {
+        const res = await llamar(
+          "get",
+          `/estadisticas/productos?${PERIODO_JUNIO}&orden=menos_vendidos&limite=2`,
+          C.token
+        );
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(res.body.meta).toEqual({
+          total: 6,
+          page: 1,
+          limit: 2,
+          totalPaginas: 3,
+        });
+        expect(res.body.data).toHaveLength(2);
+      });
+    });
+
+    describe("GET /estadisticas/sin-movimiento paginado", () => {
+      it("pagina, calcula totales y arma el resumen de todo el conjunto", async () => {
+        const p1 = await llamar(
+          "get",
+          "/estadisticas/sin-movimiento?dias=30&page=1&limit=2",
+          A.token
+        );
+        const p2 = await llamar(
+          "get",
+          "/estadisticas/sin-movimiento?dias=30&page=2&limit=2",
+          A.token
+        );
+        expect(p1.status, JSON.stringify(p1.body)).toBe(200);
+        expect(p1.body.meta).toEqual({
+          total: 3,
+          page: 1,
+          limit: 2,
+          totalPaginas: 2,
+        });
+        expect(p2.body.meta).toEqual({
+          total: 3,
+          page: 2,
+          limit: 2,
+          totalPaginas: 2,
+        });
+
+        const filas = [...p1.body.data, ...p2.body.data];
+        const ids = filas.map((fila: any) => fila.productoId);
+        expect(ids).toHaveLength(3);
+        expect(new Set(ids).size).toBe(3);
+        expect(ids).toEqual(
+          expect.arrayContaining([
+            A.productoSinVentasId,
+            A.productoViejoVendidoId,
+            A.productoStockBajoId,
+          ])
+        );
+
+        const sumaPaginas = filas.reduce(
+          (total: number, fila: any) => total + fila.valorStock,
+          0
+        );
+        expect(p1.body.resumen).toEqual({
+          totalProductos: 3,
+          valorTotalStock: sumaPaginas,
+        });
+        expect(p2.body.resumen).toEqual(p1.body.resumen);
+      });
+
+      it("devuelve data vacía con meta correcto si la página supera la última", async () => {
+        const res = await llamar(
+          "get",
+          "/estadisticas/sin-movimiento?dias=30&page=99&limit=2",
+          A.token
+        );
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual([]);
+        expect(res.body.meta).toEqual({
+          total: 3,
+          page: 99,
+          limit: 2,
+          totalPaginas: 2,
+        });
+        expect(res.body.resumen.totalProductos).toBe(3);
+      });
+
+      it("limita limit al máximo permitido", async () => {
+        const res = await llamar(
+          "get",
+          "/estadisticas/sin-movimiento?dias=30&limit=999",
+          A.token
+        );
+        expect(res.body.meta.limit).toBe(50);
+      });
+    });
+
+    describe("GET /estadisticas/inventario/productos", () => {
+      const ruta = (orden: string, extra = "") =>
+        `/estadisticas/inventario/productos?orden=${orden}${extra}`;
+
+      it("mayor_valor ordena por stock * precioCompra", async () => {
+        const res = await llamar("get", ruta("mayor_valor"), C.token);
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(res.body.meta).toEqual({
+          total: 6,
+          page: 1,
+          limit: 10,
+          totalPaginas: 1,
+        });
+
+        const data = res.body.data as any[];
+        expect(data[0].productoId).toBe(C.productoCaroId);
+        expect(data[0]).toMatchObject({ valorCosto: 2500, valorVenta: 5000 });
+        expect(data[1].productoId).toBe(C.productoBaratoId);
+        const valores = data.map((fila) => fila.valorCosto);
+        expect(valores).toEqual([...valores].sort((a, b) => b - a));
+      });
+
+      it("mayor_stock ordena por stock y desempata por id", async () => {
+        const p1 = await llamar(
+          "get",
+          ruta("mayor_stock", "&limit=3&page=1"),
+          C.token
+        );
+        const p2 = await llamar(
+          "get",
+          ruta("mayor_stock", "&limit=3&page=2"),
+          C.token
+        );
+        expect(p1.status, JSON.stringify(p1.body)).toBe(200);
+        expect(p1.body.meta).toEqual({
+          total: 6,
+          page: 1,
+          limit: 3,
+          totalPaginas: 2,
+        });
+
+        expect(p1.body.data[0].productoId).toBe(C.productoBaratoId);
+        expect(p1.body.data[1].productoId).toBe(C.productoStockAltoId);
+        expect(p1.body.data[2].productoId).toBe(C.productoEmpate1Id);
+        expect(p2.body.data[0].productoId).toBe(C.productoEmpate2Id);
+
+        const ids = [...p1.body.data, ...p2.body.data].map(
+          (fila: any) => fila.productoId
+        );
+        expect(new Set(ids).size).toBe(6);
+      });
+
+      it("stock_bajo y sin_stock aplican sus filtros", async () => {
+        const bajo = await llamar("get", ruta("stock_bajo"), C.token);
+        expect(bajo.body.meta).toEqual({
+          total: 1,
+          page: 1,
+          limit: 10,
+          totalPaginas: 1,
+        });
+        expect(bajo.body.data).toHaveLength(1);
+        expect(bajo.body.data[0]).toMatchObject({
+          productoId: C.productoStockBajoId,
+          stock: 2,
+          stockMinimo: 5,
+        });
+
+        const sin = await llamar("get", ruta("sin_stock"), C.token);
+        expect(sin.body.meta).toEqual({
+          total: 1,
+          page: 1,
+          limit: 10,
+          totalPaginas: 1,
+        });
+        expect(sin.body.data).toHaveLength(1);
+        expect(sin.body.data[0].productoId).toBe(C.productoSinStockId);
+        expect(sin.body.data[0].stock).toBe(0);
+      });
+
+      it("rechaza un orden inválido", async () => {
+        const res = await llamar("get", ruta("otro"), C.token);
+        expect(res.status).toBe(400);
+      });
+    });
+
     describe("GET /estadisticas/sin-movimiento", () => {
       it("lista productos sin ventas recientes por valor de stock", async () => {
         const res = await llamar(
@@ -1002,6 +1406,28 @@ describe.skipIf(!ES_BASE_EXCLUSIVA)(
         );
         expect(sinMovimiento.status, JSON.stringify(sinMovimiento.body)).toBe(200);
         expect(sinMovimiento.body.data).toEqual([]);
+        expect(sinMovimiento.body.meta.total).toBe(0);
+
+        const inventarioProductos = await llamar(
+          "get",
+          "/estadisticas/inventario/productos",
+          B.token
+        );
+        expect(
+          inventarioProductos.status,
+          JSON.stringify(inventarioProductos.body)
+        ).toBe(200);
+        expect(inventarioProductos.body.data).toEqual([
+          {
+            productoId: B.productoId,
+            nombre: `Producto B ${sufijo}`,
+            categoria: `B-${sufijo}`,
+            stock: 100,
+            stockMinimo: 0,
+            valorCosto: 10000,
+            valorVenta: 50000,
+          },
+        ]);
       });
     });
   }
