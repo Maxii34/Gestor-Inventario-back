@@ -28,7 +28,7 @@ const fechaQuerySchema = (nombre: "desde" | "hasta") =>
       `La fecha '${nombre}' debe ser válida (formato AAAA-MM-DD)`
     );
 
-const validarRango = (
+export const validarRango = (
   query: { desde?: string; hasta?: string },
   ctx: z.RefinementCtx
 ) => {

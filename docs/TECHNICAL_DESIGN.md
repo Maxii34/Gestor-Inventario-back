@@ -37,8 +37,8 @@ Cliente (compu/celular, fuera de repo)
   (`EFECTIVO/TRANSFERENCIA/TARJETA`) → `COMPLETADA` inmediata en tx, con descuento
   atómico de stock. El método de pago solo se registra; el sistema no procesa pagos.
   `PUT/DELETE /ventas` libres.
-- Estadísticas: `GET /estadisticas/recaudacion?desde&hasta` **sin auth**
-  (importa `verificarToken` pero no lo usa), suma `COMPLETADA` en rango.
+- Estadísticas: `GET /estadisticas/recaudacion?desde&hasta` requiere token y
+  rol `ADMIN`; suma ventas `COMPLETADA` en el rango.
 - Tests: 38 Vitest mockeados (`movimiento 11, venta 12, usuario 15`), `$transaction`
   falseado, sin probar atomicidad/concurrencia/aislamiento. `categoria/cliente/
   producto/estadistica` sin tests.
@@ -241,7 +241,7 @@ Venta.comercioId = Producto.comercioId = Cliente.comercioId (validado en servici
 | `controllers/*` | Extraen `comercioId/vendedorId` de `req.auth` y los pasan a servicios. `ventaController.create` pasa `vendedorId`. |
 | `service/*` | Validación cruzada: `producto.categoria.comercioId === comercioId`, `cliente.comercioId === comercioId`, `detalle.producto.comercioId === comercioId`. Regla admin-por-comercio. Máquina de estados de venta (`R-VTA-02`). |
 | `repositores/*` | Firma con `comercioId` obligatorio en entidades tenant. Sin método "global" salvo alta de comercio. |
-| `routes/*` | `GET /estadisticas/recaudacion` pasa a `verificarToken`; `PUT/DELETE /ventas` y `PUT/DELETE /movimientos` se restringen según `R-SEC-08/R-VTA-01/R-STK-04`. |
+| `routes/*` | `GET /estadisticas/recaudacion` requiere `verificarToken` + `esAdmin`; `PUT/DELETE /ventas` y `PUT/DELETE /movimientos` se restringen según `R-SEC-08/R-VTA-01/R-STK-04`. |
 | `validators/*` | Sin `comercioId` en schemas de cliente (viene del token). Añadir schemas de `params/query` (`id`, `page/limit`, `desde/hasta`). |
 
 ## 6. Riesgos y deuda pre-SaaS (deben resolverse antes de publicar)
@@ -251,8 +251,8 @@ Ordenados por severidad; referencias al código real:
 1. **Secreto commiteado en `Dockerfile:16`** — `DATABASE_URL` de Neon con usuario/
    password en claro en la imagen. Rotar credencial, sacarlo del Dockerfile,
    usar `--secret`/build-arg o solo runtime `env_file`. (No se reproduce el valor aquí.)
-2. **`GET /estadisticas/recaudacion` pública** (`estadistica.routes.ts:7`) — expone
-   recaudación. Cerrar con auth antes de cualquier deploy SaaS.
+2. **`GET /estadisticas/recaudacion`** (`estadistica.routes.ts`) — exige token y
+   rol `ADMIN`; las ventas y costos se limitan por rol en sus controladores.
 3. **`PUT/DELETE /ventas` libres** (`venta.service.ts:253-276`) — permiten completar/
    borrar ventas confirmadas y descuadrar stock/estadísticas. Bloquear según `R-VTA-01`.
 4. **Condición de carrera de stock** (`venta.service.ts:104-145,186-238`,

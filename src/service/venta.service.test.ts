@@ -17,6 +17,7 @@ vi.mock("../config/prisma", () => ({
 const productoFalso = {
   id: 1,
   nombre: "Producto Test",
+  precioCompra: 120.5,
   precioVenta: 200,
   stock: 10,
 } as any;
@@ -68,6 +69,23 @@ describe("ventaService.iniciarVenta - EFECTIVO (venta directa)", () => {
     expect(ventaRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({ estado: "COMPLETADA" }),
       expect.anything()
+    );
+  });
+
+  it("arma cada detalle con el costo del producto en ese momento", async () => {
+    vi.mocked(productoRepository.findById).mockResolvedValue(productoFalso);
+    vi.mocked(productoRepository.updateMany).mockResolvedValue({ count: 1 } as any);
+    vi.mocked(movimientoRepository.create).mockResolvedValue({} as any);
+    vi.mocked(ventaRepository.create).mockResolvedValue({ id: 10 } as any);
+
+    await ventaService.iniciarVenta({
+      metodoPago: "EFECTIVO",
+      detalles: [{ productoId: 1, cantidad: 2 }],
+    }, 1, 1);
+
+    const datosVenta = vi.mocked(ventaRepository.create).mock.calls[0][0] as any;
+    expect(datosVenta.detalles.create[0]).toEqual(
+      expect.objectContaining({ costoUnitario: 120.5 })
     );
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import jwt from "jsonwebtoken";
-import { verificarToken } from "../middlewares/auth.middleware";
+import { esAdmin, verificarToken } from "../middlewares/auth.middleware";
 import { UnauthorizedError } from "../utils/errors";
 import estadisticaRouter from "./estadistica.routes";
 
@@ -13,15 +13,18 @@ describe("estadistica.routes: GET /recaudacion protegida", () => {
     vi.clearAllMocks();
   });
 
-  it("registra verificarToken antes del controller en GET /recaudacion", () => {
+  it("registra verificarToken y esAdmin antes del controller en GET /recaudacion", () => {
     const capa = (estadisticaRouter.stack as any[]).find(
       (l) => l.route?.path === "/recaudacion" && l.route?.methods?.get
     );
     expect(capa).toBeDefined();
     const handlers = capa.route.stack.map((s: any) => s.handle);
     expect(handlers).toContain(verificarToken);
-    // El middleware debe correr antes que el controller (último handler)
-    expect(handlers.indexOf(verificarToken)).toBeLessThan(handlers.length - 1);
+    expect(handlers).toContain(esAdmin);
+    expect(handlers.indexOf(verificarToken)).toBeLessThan(
+      handlers.indexOf(esAdmin)
+    );
+    expect(handlers.indexOf(esAdmin)).toBeLessThan(handlers.length - 1);
   });
 
   it("rechaza petición sin token con UnauthorizedError", () => {
