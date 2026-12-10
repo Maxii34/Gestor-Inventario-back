@@ -42,7 +42,8 @@
 - `R-ROL-02` — Roles iniciales conservados: `ADMIN` y `VENDEDOR`
   (enum `RolUsuario` existente). `ADMIN` administra su comercio
   (usuarios, catálogo, stock, ventas, estadísticas). `VENDEDOR` opera
-  venta rápida, clientes, consulta de catálogo/stock.
+  venta rápida, clientes y consulta de catálogo/stock; solo consulta sus propias
+  ventas. Solo `ADMIN` puede ver recaudación y costos de compra.
 - `R-ROL-03` — La regla actual "máximo 1 ADMIN en el sistema"
   (`src/service/usuario.service.ts: create/update/delete`) **debe pasar a ser
   "máximo N ADMIN por comercio"** (propuesta: al menos 1, sin límite superior
@@ -118,9 +119,9 @@ AJUSTE: nuevo=cantidad`, todo en `prisma.$transaction(update producto + create m
 
 ## 6. Seguridad de API (pre-publicación SaaS)
 
-- `R-SEC-01` — Cerrar `GET /estadisticas/recaudacion`: hoy es la **única ruta sin
-  `verificarToken`** (`src/routes/estadistica.routes.ts:7`, importa el middleware
-  pero no lo usa). Debe exigir token + pertenencia al comercio.
+- `R-SEC-01` — `GET /estadisticas/recaudacion` requiere token y rol `ADMIN`.
+  Las ventas del rol `VENDEDOR` se limitan a su `vendedorId`; los costos de
+  productos y detalles de venta solo se exponen a `ADMIN`.
 - `R-SEC-02` — CORS restrictivo: hoy `app.use(cors())` abierto (`src/app.ts:15`).
   Fijar `origin` al frontend real, sin credenciales amplias.
 - `R-SEC-03` — Endurecimiento HTTP: `helmet`, `rate-limit` (en especial

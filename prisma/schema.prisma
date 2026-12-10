@@ -187,8 +187,9 @@ model Venta {
 model DetalleVenta {
   id             Int     @id @default(autoincrement())
   cantidad       Int
-  precioUnitario Decimal @db.Decimal(10, 2)
-  subtotal       Decimal @db.Decimal(10, 2)
+  precioUnitario Decimal  @db.Decimal(10, 2)
+  subtotal       Decimal  @db.Decimal(10, 2)
+  costoUnitario  Decimal? @db.Decimal(12, 4)
 
   // Desnormalizado a propósito: es la única forma de que la base de datos
   // garantice que el producto del detalle pertenece al comercio de la venta.
@@ -203,6 +204,7 @@ model DetalleVenta {
   producto   Producto @relation(fields: [productoId, comercioId], references: [id, comercioId], onDelete: Restrict)
 
   @@index([ventaId, productoId])
+  @@index([comercioId, productoId])
 }
 
 model Usuario {
